@@ -99,6 +99,7 @@ input_groups:
       - admin_password
       - auth_mode
       - tls_mode
+      - fqdn
       - web_port
 
   camera:
@@ -142,7 +143,7 @@ labels:
       - vision-tech-ops
   version:
     values:
-      - "1.0.0.0"
+      - "1.0.1.0"
 
 blueprint_labels:
   env:

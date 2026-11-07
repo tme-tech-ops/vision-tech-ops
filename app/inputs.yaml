@@ -161,8 +161,9 @@ inputs:
     allow_update: true
     display_label: TLS Mode
     description: |
-      internal = self-signed cert via Caddy; auto = Let's Encrypt (requires
-      a public FQDN); none = plain HTTP.
+      internal = self-signed cert via Caddy; auto = Let's Encrypt, which needs
+      Host Name (FQDN) set to a public DNS name that points at this VM, with
+      ports 80 and 443 reachable from the internet; none = plain HTTP.
     default: internal
     constraints:
       - valid_values: [internal, auto, none]
@@ -170,6 +171,26 @@ inputs:
     display:
       group: web
       index: 40
+
+  fqdn:
+    type: string
+    hidden: false
+    required: false
+    allow_update: true
+    display_label: Host Name (FQDN)
+    description: |
+      DNS name of the web UI, such as vision.example.com. Required for TLS
+      Mode auto: Let's Encrypt issues the certificate for this name, so it must
+      be public and point at this VM. With internal, the self-signed
+      certificate covers it too. Leave empty to use od.<VM host name>, which
+      auto refuses.
+    default: ""
+    constraints:
+      - pattern: '^$|^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$'
+        error_message: Enter a DNS name with at least one dot (letters, digits and hyphens per label), or leave it empty.
+    display:
+      group: web
+      index: 45
 
   web_port:
     type: integer

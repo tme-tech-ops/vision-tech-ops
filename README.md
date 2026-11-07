@@ -53,6 +53,12 @@ are linked inline.
    by default — accept the one-time browser warning. Add more cameras live from
    the **🎥 Cameras** button.
 
+   For a trusted certificate, set **TLS Mode** to `auto` and **Host Name
+   (FQDN)** to a public DNS name that points at the VM, with ports 80 and 443
+   reachable from the internet (Let's Encrypt checks both). Then use
+   `web_fqdn_url`. `auto` without a host name is refused. With `internal`, the
+   self-signed certificate also covers the host name, if one is set.
+
 ---
 
 ## What it deploys
@@ -197,7 +203,8 @@ service user to the `video` group, and registers `/dev/video0`.
 
 ## Capabilities
 
-`web_url`, `web_http_code`, `services_running`, `admin_user`, plus VM details
+`web_url`, `web_fqdn_url` (the URL by Host Name, or `N/A`), `web_http_code`,
+`services_running`, `admin_user`, plus VM details
 (`vm_ip`, `vm_name`, `vm_ssh_private_key`, `service_tag`, ...) and
 `usb_passthrough_enabled` / `usb_devices`.
 
@@ -208,7 +215,7 @@ service user to the `video` group, and registers `/dev/video0`.
 ```
 vision-tech-ops/
 ├── vision_tech_ops.yaml   # entry point: imports, input_groups, labels
-├── CHANGELOG.yaml
+├── CHANGELOG.md
 ├── vm/                    # infrastructure (BS-006)
 │   ├── definitions.yaml   # plugin imports + VM node templates
 │   ├── inputs.yaml

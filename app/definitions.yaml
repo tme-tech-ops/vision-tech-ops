@@ -35,6 +35,8 @@ dsl_definitions:
     ADMIN_PASSWORD: { concat: ['"', { get_secret: { get_input: admin_password } }, '"'] }
     AUTH_MODE: { get_input: auth_mode }
     TLS_MODE: { get_input: tls_mode }
+    # Empty (or cleared to null): deploy.sh falls back to od.<host name>.
+    FQDN: { jmespath: ["[0] || ''", [{ get_input: fqdn }]] }
     TCP_PORT: { get_input: web_port }
     RTSP_URL: { concat: ['"', { get_input: rtsp_url }, '"'] }
     FEATURE_OBJECTS: { get_input: feature_objects }
@@ -79,6 +81,7 @@ dsl_definitions:
         env:
           WEB_PORT: { get_input: web_port }
           TLS_MODE: { get_input: tls_mode }
+          FQDN: { jmespath: ["[0] || ''", [{ get_input: fqdn }]] }
           VM_IP: { get_attribute: [vm_info, capabilities, vm_public_ip] }
       fabric_env: *app_fabric_env
       hide_output: { get_input: hide_log_output }

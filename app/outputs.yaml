@@ -4,6 +4,12 @@ capabilities:
     description: URL of the object detector web UI (via the VM primary IP).
     value: { get_attribute: [env_postcheck, capabilities, web_url] }
 
+  web_fqdn_url:
+    description: >
+      URL of the web UI by its Host Name (FQDN), or N/A when none is set. With
+      TLS Mode auto, this is the URL to use.
+    value: { get_attribute: [env_postcheck, capabilities, web_fqdn_url] }
+
   web_http_code:
     description: HTTP status code returned by the web UI health probe.
     value: { get_attribute: [env_postcheck, capabilities, web_http_code] }
