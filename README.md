@@ -2,7 +2,7 @@
 
 Single-deployment DAP blueprint that stands up the **object_detector_web**
 live multi-camera object-detection web app on a freshly-provisioned Ubuntu
-24.04 VM running on a NativeEdge (DDPC) Endpoint.
+24.04 VM running on a Dell Distributed Private Cloud (DDPC) Endpoint.
 
 Unlike the layered `object-tech-ops` / `registry-tech-ops` blueprints (which
 deploy an application onto a *separately* created VM), this blueprint creates
@@ -12,6 +12,9 @@ node.
 The app runs analysis through **Azure AI Vision (Computer Vision)** and is
 built to stay on the **F0 free tier** ($0) — see
 [Azure Computer Vision setup](#azure-computer-vision-setup).
+
+This version needs **DAP 2.1** and **DDPC 4.4**. For DAP 2.0 with DDPC 4.2,
+use version 1.0.0.1.
 
 ---
 
@@ -45,7 +48,9 @@ are linked inline.
    secret names from step 2, the Azure **Endpoint URL**, the network segment,
    and the datastore. If you have a USB camera plugged into the Endpoint,
    leave **Enable device passthrough** on and pick its port from the **USB
-   Device list**; otherwise set an **RTSP Camera URL** instead.
+   Device list**; otherwise set an **RTSP Camera URL** instead. Use a
+   datastore of the Endpoint itself: on a cluster, device passthrough isn't
+   supported for a VM on shared storage.
 
 5. **Open the app.** When the deployment finishes, the `web_url` capability is
    the HTTPS URL. Log in as the **Web Admin Username** (`admin` by default)
@@ -67,9 +72,10 @@ are linked inline.
    cloud image (from the `binary_configuration` secret), renders cloud-init +
    netplan, and creates a `dell.nodes.nativeedge.template.NativeEdgeVM` on the
    target Endpoint. USB passthrough is wired into the VM's `ports.usb`.
-2. **App half** (`app/`) — clones
-   `https://github.com/Chubtoad5/object_detector_web.git` onto the VM and runs
-   its containerless `deploy.sh`, which installs three systemd services
+2. **App half** (`app/`) — clones a tested release (`v1.2.1`) of
+   `https://github.com/Chubtoad5/object_detector_web.git` onto the VM, checks
+   that its commit is the tested one, and runs its containerless `deploy.sh`,
+   which installs three systemd services
    (`od-cameras`, `od-web`, `od-caddy`) behind Caddy TLS, wired to Azure AI
    Vision.
 
@@ -85,6 +91,7 @@ Create these secrets from the Orchestrator before deploying
 | `vm_password` | `password` | VM console login password |
 | `azure_vision_key` | `password` | Azure Computer Vision **KEY 1** |
 | `admin_password` | `password` | Web UI admin (basic-auth) password |
+| `rtsp_credentials` (optional) | `basic_auth_credentials` | Login of the RTSP camera |
 
 ### Recommended Ubuntu image
 
@@ -124,7 +131,13 @@ fields:
   non-secret **Azure Vision Endpoint URL** input.
 - **`admin_password`** (`password` schema) — the password for the web UI's
   basic-auth login (username comes from the **Web Admin Username** input,
-  default `admin`).
+  default `admin`). It can hold any character except a single quote (`'`) and
+  line breaks, can't start with `()`, and can have up to 128 characters. A
+  password that can't work is refused before the VM is built.
+- **`rtsp_credentials`** (`basic_auth_credentials` schema, optional) — the user
+  and password of the RTSP camera. Use it instead of writing the login into the
+  **RTSP Camera URL**: inputs can be read by everyone who can see the
+  deployment.
 
 ---
 
@@ -190,9 +203,13 @@ transaction meter plus a monthly budget guard so analysis never runs up a bill.
 `use_passthrough` defaults to **true**. The **USB Device list** input is a
 live picker populated from the target Endpoint's real hardware inventory
 (`get_inventory` against `ece_service_tag`), so you select the exact USB port
-your camera is plugged into. The selection is passed through to the VM and
-`ENABLE_USB=true` is handled by the blueprint `deploy.sh`, which loads `uvcvideo`, adds the
-service user to the `video` group, and registers `/dev/video0`.
+your camera is plugged into. The port is passed through to the VM, and the
+application's `deploy.sh` loads `uvcvideo`, adds the service user to the
+`video` group, and adds `/dev/video0` to the page as "USB Camera". With no port
+picked, or with passthrough off, the page has no USB camera.
+
+Device passthrough isn't supported for a VM that can move between the nodes of
+a cluster. Put the VM on the Endpoint's own datastore.
 
 > ⚠️ **Known limitation:** raw hypervisor USB passthrough often cannot stream
 > isochronous video into a guest. If the camera enumerates but delivers no
@@ -201,9 +218,45 @@ service user to the `video` group, and registers `/dev/video0`.
 
 ---
 
+## Updating a deployment
+
+Change the inputs with **Update deployment**. In that window, **untick "Run
+automatic reinstall"**. If a step fails while it is ticked, DAP reinstalls that
+part. For the VM, that means a new and empty VM.
+
+| Change | What happens |
+|---|---|
+| Nothing, or only a new blueprint version | The VM and the application stay as they are. After an update from 1.0.0.1, the installer runs once and the application restarts |
+| Any application setting (release, TLS Mode, port, logins, camera, detection, Azure) | The installer runs again on the VM and the application restarts within a minute. The VM doesn't restart. Snapshots, cameras and settings made in the web page stay |
+| vCPUs, memory, USB port, device passthrough | The VM restarts |
+| A larger OS disk | The disk and the file system grow. A smaller one is refused |
+| Host name, network, datastore, OS image and the other VM inputs | Not possible: deploy a new VM |
+
+Good to know:
+
+- **The detection and Azure budget settings can also be changed in the web
+  page.** An update sends only the ones that you change in the form. The others
+  keep their value from the page.
+- **A wrong value is refused before anything changes**, with the reason in the
+  log, and the application keeps running. Correct the value and update again:
+  DAP keeps the wrong value in the form.
+- **A failed install can be finished with an update**, for example when the VM
+  could not download a package. Downloads are tried 4 times.
+- **A new password in the same secret isn't noticed by an update**, which
+  compares only the names of the secrets. Pick another secret, or run **Heal**
+  on the `install_app` node with **force reinstall**. This runs the installer
+  again on the same VM and keeps its data. Do the same when the VM got another
+  IP address from DHCP: the page answers only on the address that it was
+  installed with.
+- **Updating from 1.0.0.1:** the form still has the branch `main`. Set
+  **Application Release** to `v1.2.1` in the same update. A branch works, but
+  it can change between two runs, and the log warns about it.
+
+---
+
 ## Capabilities
 
-`web_url`, `web_fqdn_url` (the URL by Host Name, or `N/A`), `web_http_code`,
+`app_version` (the installed release and commit), `web_url`, `web_fqdn_url` (the URL by Host Name, or `N/A`), `web_http_code`,
 `services_running`, `admin_user`, plus VM details
 (`vm_ip`, `vm_name`, `vm_ssh_private_key`, `service_tag`, ...) and
 `usb_passthrough_enabled` / `usb_devices`.
@@ -216,15 +269,16 @@ service user to the `video` group, and registers `/dev/video0`.
 vision-tech-ops/
 ├── vision_tech_ops.yaml   # entry point: imports, input_groups, labels
 ├── CHANGELOG.md
-├── vm/                    # infrastructure (BS-006)
-│   ├── definitions.yaml   # plugin imports + VM node templates
+├── vm/                    # infrastructure
+│   ├── definitions.yaml   # VM node templates
 │   ├── inputs.yaml
 │   ├── outputs.yaml
-│   ├── scripts/
+│   ├── scripts/           # settings, drift check and update guard of the VM
 │   └── templates/
-└── app/                   # application (BS-006)
-    ├── definitions.yaml
-    ├── inputs.yaml
-    ├── outputs.yaml
-    └── scripts/
+├── app/                   # application
+│   ├── definitions.yaml
+│   ├── inputs.yaml
+│   ├── outputs.yaml
+│   └── scripts/           # settings check, installer and drift check
+└── tests/                 # python3 -m unittest discover -s tests
 ```

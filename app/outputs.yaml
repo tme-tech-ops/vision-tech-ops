@@ -34,4 +34,4 @@ capabilities:
 
   usb_devices:
     description: List of USB logical names passed through to the VM.
-    value: { get_input: usb }
+    value: { jmespath: ["[0] && [1] || `[]`", [{ get_input: use_passthrough }, { get_input: usb }]] }
