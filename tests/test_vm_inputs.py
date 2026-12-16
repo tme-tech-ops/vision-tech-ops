@@ -50,7 +50,7 @@ class NetworkTests(unittest.TestCase):
 
 class UpdateTests(unittest.TestCase):
     def test_usb_ports_survive_an_update_that_does_not_send_them(self):
-        # DAP empties an updatable input with only_with when an update doesn't send its switch.
+        # DAP empties an updatable input with only_with when its switch is on by default and the update doesn't send it.
         self.assertEqual([], [n for n, i in INPUTS.items() if i.get("allow_update", True) and "only_with" in i])
         expression = NODES["vm"]["properties"]["vm_config"]["ports"]["usb"]["jmespath"][0]
         for on, usb, wanted in ((True, ["USB-3"], ["USB-3"]), (False, ["USB-3"], []), (True, None, [])):

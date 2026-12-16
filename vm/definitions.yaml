@@ -264,8 +264,8 @@ node_templates:
                 port_fwd_rules: { get_input: port_forward_rules2 }
         ports:
           # Empty when passthrough is off. The usb input can't do this with
-          # only_with: an update that doesn't send use_passthrough would then
-          # empty it, and take the camera away.
+          # only_with: use_passthrough is on by default, and DAP then empties
+          # usb in every update that doesn't send use_passthrough.
           usb:
             jmespath:
               - "[0] && [1] || `[]`"
