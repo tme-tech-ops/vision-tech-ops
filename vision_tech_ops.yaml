@@ -2,15 +2,19 @@ tosca_definitions_version: dell_1_1
 
 description: >
   Single-deployment blueprint that provisions an Ubuntu 24.04 cloud-image
-  Virtual Machine on a NativeEdge (DDPC) Endpoint and deploys the
+  Virtual Machine on a DDPC Endpoint and deploys the
   object_detector_web application onto it. The VM and the application are
-  created together in one deployment. USB device passthrough is enabled by
-  default so a USB camera connected to the Endpoint can be streamed by the
-  app; an RTSP fallback is provided for cameras that do not stream over
+  created together in one deployment, and a deployment update can change the
+  application's settings and version in place. USB device passthrough is
+  enabled by default so a USB camera connected to the Endpoint can be streamed
+  by the app; an RTSP fallback is provided for cameras that do not stream over
   hypervisor USB passthrough.
 
 imports:
   - dell/types/types.yaml
+  - plugin:edge-plugin?version= >=3.3.33.0,<4.0.0.0
+  - plugin:utilities-plugin?version= >=3.2.3.0,<4.0.0.0
+  - plugin:fabric-plugin?version= >=3.4.3.0,<4.0.0.0
   - vm/definitions.yaml
   - vm/inputs.yaml
   - vm/outputs.yaml
@@ -28,7 +32,7 @@ input_groups:
       - os_image_secret
 
   vm:
-    display_label: NativeEdge Virtual Machine
+    display_label: DDPC Virtual Machine
     collapsible: true
     index: 1
     inputs:
@@ -99,6 +103,7 @@ input_groups:
       - admin_password
       - auth_mode
       - tls_mode
+      - fqdn
       - web_port
 
   camera:
@@ -107,6 +112,7 @@ input_groups:
     index: 7
     inputs:
       - rtsp_url
+      - rtsp_credentials
 
   detection:
     display_label: Detection Features
@@ -133,7 +139,7 @@ labels:
       - environment
   target_environment:
     values:
-      - ned
+      - ddpc
   vendor:
     values:
       - tme-tech-ops
@@ -142,9 +148,9 @@ labels:
       - vision-tech-ops
   version:
     values:
-      - "1.0.0.0"
+      - "1.1.0.0"
 
 blueprint_labels:
   env:
     values:
-      - NED
+      - ddpc

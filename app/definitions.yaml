@@ -1,12 +1,10 @@
-# Application layer: clones object_detector_web onto the VM created by the
-# vm/ layer and runs its deploy.sh installer. Plugins are imported once in
-# vm/definitions.yaml and shared across the merged blueprint.
+# Application layer: installs object_detector_web on the VM created by the vm/
+# layer, with the application's own installer (deploy.sh).
 
 dsl_definitions:
 
-  # SSH connection to the in-deployment VM. host_string is the NativeEdge VM
-  # name (routed via the ECANS proxy); the private key is the secret produced
-  # by the ssh_keys node in the vm/ layer.
+  # SSH to the VM through the Endpoint proxy. host_string is the VM's name; the
+  # private key is the secret made by the ssh_keys node in the vm/ layer.
   app_fabric_env: &app_fabric_env
     host_string: { get_attribute: [vm, vm_details, name] }
     user: { get_input: vm_user_name }
@@ -17,115 +15,183 @@ dsl_definitions:
           - "_private"
     port: 22
 
-  # Proxy settings resolved by the vm_info node (get_target_id.py).
+  # target_id is the node the VM runs on now. Each node looks it up right before
+  # it connects (vm/scripts/get_proxy.py).
   app_proxy_settings: &app_proxy_settings
-    get_attribute: [vm_info, connection_proxy_settings]
+    auto_resolve: false
+    enable_socks5: false
+    target_id: { get_attribute: [SELF, _proxy_target_id] }
+    target_ip: { get_attribute: [vm, vm_details, name] }
 
-  # Environment passed to deploy.sh. Values that may contain spaces or shell
-  # metacharacters are quote-wrapped via concat because the fabric plugin
-  # emits unquoted `export VAR=value` lines.
-  app_shell_env: &app_shell_env
-    AZURE_VISION_KEY: { concat: ['"', { get_secret: { get_input: azure_vision_key } }, '"'] }
-    AZURE_VISION_ENDPOINT: { concat: ['"', { get_input: azure_vision_endpoint }, '"'] }
-    AZURE_API_VERSION: { get_input: azure_api_version }
-    AZURE_MONTHLY_BUDGET: { get_input: azure_monthly_budget }
-    AZURE_BUDGET_MODE: { get_input: azure_budget_mode }
-    ENABLE_USB: { get_input: use_passthrough }
-    ADMIN_USER: { get_input: admin_user }
-    ADMIN_PASSWORD: { concat: ['"', { get_secret: { get_input: admin_password } }, '"'] }
-    AUTH_MODE: { get_input: auth_mode }
-    TLS_MODE: { get_input: tls_mode }
-    TCP_PORT: { get_input: web_port }
-    RTSP_URL: { concat: ['"', { get_input: rtsp_url }, '"'] }
-    FEATURE_OBJECTS: { get_input: feature_objects }
-    FEATURE_CAPTION: { get_input: feature_caption }
-    FEATURE_OCR: { get_input: feature_ocr }
-    FEATURE_PEOPLE: { get_input: feature_people }
-    CONFIDENCE: { get_input: confidence }
-    DRAW_BOXES: { get_input: draw_boxes }
+  get_proxy_inputs: &get_proxy_inputs
+    service_tag: { get_environment_capability: ece_service_tag }
+    vm_ref: { get_attribute: [vm, vm_details, name] }
 
-  # ---- Reusable operation-input blocks (shared by create/update) ----
+  # Nodes that only do something at install never drift (see the script).
+  no_drift: &no_drift
+    implementation: vm/scripts/no_drift.py
+    executor: central_deployment_agent
 
-  env_precheck_op: &env_precheck_op
-    implementation: fabric.fabric_plugin.tasks.run_script
+  # The settings the application was installed with, without any password:
+  # the three *_login values are secret names. install_app's drift check
+  # compares them all.
+  app_settings: &app_settings
+    repo_url: { get_input: repo_url }
+    repo_branch: { get_input: repo_branch }
+    azure_login: { get_input: azure_vision_key }
+    azure_vision_endpoint: { get_input: azure_vision_endpoint }
+    azure_api_version: { get_input: azure_api_version }
+    azure_monthly_budget: { get_input: azure_monthly_budget }
+    azure_budget_mode: { get_input: azure_budget_mode }
+    admin_user: { get_input: admin_user }
+    admin_login: { get_input: admin_password }
+    auth_mode: { get_input: auth_mode }
+    tls_mode: { get_input: tls_mode }
+    fqdn: { get_input: fqdn }
+    web_port: { get_input: web_port }
+    rtsp_url: { get_input: rtsp_url }
+    camera_login: { get_input: rtsp_credentials }
+    usb: { jmespath: ["[0] && [1] || `[]`", [{ get_input: use_passthrough }, { get_input: usb }]] }
+    feature_objects: { get_input: feature_objects }
+    feature_caption: { get_input: feature_caption }
+    feature_ocr: { get_input: feature_ocr }
+    feature_people: { get_input: feature_people }
+    confidence: { get_input: confidence }
+    draw_boxes: { get_input: draw_boxes }
+
+  # The secrets' values, only for check_settings.py. It names a secret that
+  # can't work, never its value.
+  app_secrets: &app_secrets
+    admin_password: { get_secret: { get_input: admin_password } }
+    azure_vision_key: { get_secret: { get_input: azure_vision_key } }
+    rtsp_user: { get_secret: [{ get_input: rtsp_credentials }, username] }
+    rtsp_password: { get_secret: [{ get_input: rtsp_credentials }, password] }
+
+  # Runs before every run of the installer: refuses settings that can't work,
+  # then looks up the node the VM runs on.
+  prepare_app: &prepare_app
+    implementation: app/scripts/check_settings.py
+    executor: central_deployment_agent
     inputs:
-      script_path: app/scripts/env_precheck.sh
-      process:
-        env:
-          REPO_URL: { get_input: repo_url }
-          REPO_BRANCH: { get_input: repo_branch }
-      fabric_env: *app_fabric_env
-      hide_output: { get_input: hide_log_output }
-      proxy_settings: *app_proxy_settings
+      <<: *get_proxy_inputs
+      find_vm: true
+      settings: *app_settings
+      secrets: *app_secrets
 
+  record_settings: &record_settings
+    implementation: app/scripts/app_drift.py
+    executor: central_deployment_agent
+    inputs:
+      action: record
+      settings: *app_settings
+
+  # Fetches the application and runs its installer, at install and on updates.
+  #
+  # The fabric plugin passes process.env as unquoted `export NAME=value`, so
+  # every text value is wrapped in single quotes here, and check_settings.py
+  # refuses a single quote. Numbers and booleans need no quotes. Don't pass these
+  # with run_commands and shell_env: that writes every value to the event log.
   install_app_op: &install_app_op
     executor: central_deployment_agent
-    implementation: fabric.fabric_plugin.tasks.run_commands
-    inputs:
-      hide_output: { get_input: hide_log_output }
-      proxy_settings: *app_proxy_settings
-      commands:
-        - cd "$HOME/object_detector_web" && sudo -E ./deploy.sh
-      fabric_env:
-        <<: *app_fabric_env
-        shell_env:
-          <<: *app_shell_env
-
-  env_postcheck_op: &env_postcheck_op
     implementation: fabric.fabric_plugin.tasks.run_script
     inputs:
-      script_path: app/scripts/env_postcheck.sh
+      script_path: app/scripts/install_app.sh
       process:
         env:
-          WEB_PORT: { get_input: web_port }
+          REPO_URL: { concat: ["'", { get_input: repo_url }, "'"] }
+          REPO_REF: { concat: ["'", { get_input: repo_branch }, "'"] }
+          AZURE_VISION_KEY: { concat: ["'", { get_secret: { get_input: azure_vision_key } }, "'"] }
+          AZURE_VISION_ENDPOINT: { concat: ["'", { get_input: azure_vision_endpoint }, "'"] }
+          AZURE_API_VERSION: { get_input: azure_api_version }
+          AZURE_MONTHLY_BUDGET: { get_input: azure_monthly_budget }
+          AZURE_BUDGET_MODE: { get_input: azure_budget_mode }
+          # A USB camera is added to the page only when a USB port is passed through.
+          ENABLE_USB: { jmespath: ["[0] && length([1] || `[]`) > `0`", [{ get_input: use_passthrough }, { get_input: usb }]] }
+          ADMIN_USER: { concat: ["'", { get_input: admin_user }, "'"] }
+          ADMIN_PASSWORD: { concat: ["'", { get_secret: { get_input: admin_password } }, "'"] }
+          AUTH_MODE: { get_input: auth_mode }
           TLS_MODE: { get_input: tls_mode }
-          VM_IP: { get_attribute: [vm_info, capabilities, vm_public_ip] }
+          # Empty (or cleared to null): the installer falls back to od.<host name>.
+          FQDN: { concat: ["'", { jmespath: ["[0] || ''", [{ get_input: fqdn }]] }, "'"] }
+          TCP_PORT: { get_input: web_port }
+          RTSP_URL: { concat: ["'", { jmespath: ["[0] || ''", [{ get_input: rtsp_url }]] }, "'"] }
+          RTSP_SECRET: { concat: ["'", { jmespath: ["[0] || ''", [{ get_input: rtsp_credentials }]] }, "'"] }
+          RTSP_USER: { concat: ["'", { get_secret: [{ get_input: rtsp_credentials }, username] }, "'"] }
+          RTSP_PASSWORD: { concat: ["'", { get_secret: [{ get_input: rtsp_credentials }, password] }, "'"] }
+          FEATURE_OBJECTS: { get_input: feature_objects }
+          FEATURE_CAPTION: { get_input: feature_caption }
+          FEATURE_OCR: { get_input: feature_ocr }
+          FEATURE_PEOPLE: { get_input: feature_people }
+          CONFIDENCE: { get_input: confidence }
+          DRAW_BOXES: { get_input: draw_boxes }
       fabric_env: *app_fabric_env
       hide_output: { get_input: hide_log_output }
       proxy_settings: *app_proxy_settings
+      # A refused setting or a failed installer is final: don't run it again.
+      non_recoverable_error_exit_codes: [1]
 
 node_templates:
 
-  # Clone the application repo onto the VM.
+  # Refuses settings that can't work (TLS Mode auto without a host name, a
+  # password the installer can't take) in the first seconds of an install.
+  # cloudinit in vm/definitions.yaml waits for it, and the VM for cloudinit, so no
+  # VM is built with bad settings. Updates are checked by install_app.
+  check_settings:
+    type: dell.nodes.Root
+    interfaces:
+      dell.interfaces.lifecycle:
+        create:
+          implementation: app/scripts/check_settings.py
+          executor: central_deployment_agent
+          inputs:
+            settings: *app_settings
+            secrets: *app_secrets
+        check_drift: *no_drift
+
+  # Installs git on the VM and checks that it can reach the repository.
   env_precheck:
     type: dell.nodes.Root
     interfaces:
       dell.interfaces.lifecycle:
-        create: *env_precheck_op
-        delete: {}
+        precreate:
+          implementation: vm/scripts/get_proxy.py
+          executor: central_deployment_agent
+          inputs: *get_proxy_inputs
+        create:
+          implementation: fabric.fabric_plugin.tasks.run_script
+          inputs:
+            script_path: app/scripts/env_precheck.sh
+            process:
+              env:
+                REPO_URL: { concat: ["'", { get_input: repo_url }, "'"] }
+            fabric_env: *app_fabric_env
+            hide_output: { get_input: hide_log_output }
+            proxy_settings: *app_proxy_settings
+        check_drift: *no_drift
     relationships:
       - type: dell.relationships.depends_on
         target: vm_info
 
-  # Run the containerless installer. ENABLE_USB is driven from use_passthrough
-  # so a passed-through USB camera is wired up automatically. The stop
-  # operation reverts the install (ND-003) via deploy.sh uninstall.
+  # Runs the installer and checks the result. An update with a changed setting,
+  # Heal and a reinstall run it again in place: the cameras, pictures and
+  # settings made in the web page stay. Nothing to undo on uninstall: the
+  # application goes with the VM (no stop or delete).
   install_app:
     type: dell.nodes.Root
     interfaces:
       dell.interfaces.lifecycle:
+        precreate: *prepare_app
         create: *install_app_op
-        delete: {}
-        stop:
+        poststart: *record_settings
+        check_drift:
+          implementation: app/scripts/app_drift.py
           executor: central_deployment_agent
-          implementation: fabric.fabric_plugin.tasks.run_commands
           inputs:
-            hide_output: { get_input: hide_log_output }
-            proxy_settings: *app_proxy_settings
-            commands:
-              - cd "$HOME/object_detector_web" && sudo ./deploy.sh uninstall
-            fabric_env: *app_fabric_env
+            action: check_drift
+            settings: *app_settings
+        preupdate: *prepare_app
+        update: *install_app_op
+        postupdate: *record_settings
     relationships:
       - type: dell.relationships.depends_on
         target: env_precheck
-
-  # Verify services and publish the web URL capability.
-  env_postcheck:
-    type: dell.nodes.Root
-    interfaces:
-      dell.interfaces.lifecycle:
-        create: *env_postcheck_op
-        delete: {}
-    relationships:
-      - type: dell.relationships.depends_on
-        target: install_app
