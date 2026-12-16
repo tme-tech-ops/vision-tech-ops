@@ -122,9 +122,9 @@ class DefinitionTests(unittest.TestCase):
 
     def test_usb_camera_only_with_a_port(self):
         expression = self.env["ENABLE_USB"]["jmespath"][0]
-        for usb, wanted in ((None, False), ([], False), (["USB-3"], True)):
-            with self.subTest(usb=usb):
-                self.assertIs(wanted, jmespath.search(expression, [usb]))
+        for on, usb, wanted in ((True, None, False), (True, [], False), (True, ["USB-3"], True), (False, ["USB-3"], False)):
+            with self.subTest(passthrough=on, usb=usb):
+                self.assertIs(wanted, jmespath.search(expression, [on, usb]))
 
     def test_every_setting_of_the_installer_is_compared(self):
         def names(value):

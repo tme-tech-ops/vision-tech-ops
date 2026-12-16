@@ -263,7 +263,14 @@ node_templates:
                 model_type: VIRTIO
                 port_fwd_rules: { get_input: port_forward_rules2 }
         ports:
-          usb: { get_input: usb }
+          # Empty when passthrough is off. The usb input can't do this with
+          # only_with: an update that doesn't send use_passthrough would then
+          # empty it, and take the camera away.
+          usb:
+            jmespath:
+              - "[0] && [1] || `[]`"
+              - - { get_input: use_passthrough }
+                - { get_input: usb }
           serial_port: { get_attribute: [prepare_config, serial_ports_list] }
           gpu: { get_input: gpu }
           video: { get_input: video }

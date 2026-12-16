@@ -51,7 +51,7 @@ dsl_definitions:
     web_port: { get_input: web_port }
     rtsp_url: { get_input: rtsp_url }
     camera_login: { get_input: rtsp_credentials }
-    usb: { get_input: usb }
+    usb: { jmespath: ["[0] && [1] || `[]`", [{ get_input: use_passthrough }, { get_input: usb }]] }
     feature_objects: { get_input: feature_objects }
     feature_caption: { get_input: feature_caption }
     feature_ocr: { get_input: feature_ocr }
@@ -106,7 +106,7 @@ dsl_definitions:
           AZURE_MONTHLY_BUDGET: { get_input: azure_monthly_budget }
           AZURE_BUDGET_MODE: { get_input: azure_budget_mode }
           # A USB camera is added to the page only when a USB port is passed through.
-          ENABLE_USB: { jmespath: ["length([0] || `[]`) > `0`", [{ get_input: usb }]] }
+          ENABLE_USB: { jmespath: ["[0] && length([1] || `[]`) > `0`", [{ get_input: use_passthrough }, { get_input: usb }]] }
           ADMIN_USER: { concat: ["'", { get_input: admin_user }, "'"] }
           ADMIN_PASSWORD: { concat: ["'", { get_secret: { get_input: admin_password } }, "'"] }
           AUTH_MODE: { get_input: auth_mode }

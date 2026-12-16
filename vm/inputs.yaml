@@ -186,11 +186,11 @@ inputs:
     type: list
     item_type: string
     hidden: false
-    only_with: use_passthrough
     allow_update: true
     display_label: USB Device list
     description: >
       A list of USB logical names (string). USB-1 to USB-10 for Passthrough.
+      Only used when Enable device passthrough is on.
     required: false
     constraints:
     - valid_values:

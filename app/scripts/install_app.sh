@@ -26,6 +26,12 @@ SENT=/etc/vision-tech-ops/sent-settings
 # value with every one it is given, so a re-run gives it only the changed ones.
 PAGE_SETTINGS="FEATURE_OBJECTS FEATURE_CAPTION FEATURE_OCR FEATURE_PEOPLE CONFIDENCE DRAW_BOXES AZURE_API_VERSION AZURE_MONTHLY_BUDGET AZURE_BUDGET_MODE"
 
+# The installer downloads packages, Python modules and the web server. When one of
+# those downloads fails, it is tried again.
+TRIES=4
+RETRY_WAIT=30
+DOWNLOAD_ERRORS='Failed to fetch|Unable to (fetch|connect)|Temporary failure|Could not resolve|[Cc]onnection (timed out|reset|refused)|[Rr]ead timed out|NewConnectionError|curl: \([0-9]+\)'
+
 log() { ctx logger info "$1"; }
 warn() { ctx logger warning "$1"; }
 fail() { ctx logger error "$1"; exit 1; }
@@ -159,16 +165,24 @@ fi
 
 log "Running the installer (a first install takes a few minutes)."
 out=$(mktemp)
-sudo -E ./deploy.sh install > "$out" 2>&1
-rc=$?
-cat "$out"
-if [ "$rc" -ne 0 ]; then
-    reason=$(grep 'ERROR' "$out" | tail -n 3 | tr '\n' ' ')
+try=1
+while :; do
+    sudo -E ./deploy.sh install > "$out" 2>&1
+    rc=$?
+    cat "$out"
+    [ "$rc" -ne 0 ] || break
+    reason=$(grep -E 'ERROR|^E: ' "$out" | tail -n 3 | tr '\n' ' ')
     [ -n "$reason" ] || reason=$(tail -n 5 "$out" | tr '\n' ' ')
-    rm -f "$out"
-    fail "The installer failed (exit ${rc}): ${reason}"
-fi
+    # A package mirror or download site can be out of step for a while: try
+    # again, but only for that. Any other error gives the same result again.
+    grep -qE "$DOWNLOAD_ERRORS" "$out" || break
+    [ "$try" -lt "$TRIES" ] || { reason="downloads failed ${TRIES} times. Check the VM's internet access, or run an update with the same settings later to try again. ${reason}"; break; }
+    warn "A download failed, trying again in ${RETRY_WAIT}s (${try} of ${TRIES}): ${reason}"
+    sleep "$RETRY_WAIT"
+    try=$((try + 1))
+done
 rm -f "$out"
+[ "$rc" -eq 0 ] || fail "The installer failed (exit ${rc}): ${reason}"
 
 printf '%s\n' "$sent_now" | sudo install -D -m 644 /dev/stdin "$SENT" || warn "Could not write ${SENT}."
 

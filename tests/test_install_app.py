@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (ROOT / "app/scripts/install_app.sh").read_text()
 DEPLOY = """#!/bin/bash
 [ "$1" = version ] && { echo 9.9; exit; }
+echo run >> "$OUT.runs"
+[ "$(wc -l < "$OUT.runs")" -gt "${BROKEN_MIRROR:-0}" ] || { echo "E: Failed to fetch http://mirror.example/a.deb  404  Not Found"; exit 100; }
 [ "${TLS_MODE}" = bad ] && { echo "ERROR: no such mode" >&2; exit 1; }
 python3 -c 'import json,os; json.dump(dict(os.environ), open(os.environ["OUT"], "w"))'
 """
@@ -61,6 +63,7 @@ class InstallTests(unittest.TestCase):
         """Runs the script; returns what deploy.sh got, or None. self.log has the messages."""
         out, log = self.dir / "out.json", self.dir / "log"
         out.unlink(missing_ok=True)
+        (self.dir / "out.json.runs").unlink(missing_ok=True)
         log.write_text("")
         (self.dir / "env-install_app.sh").write_text("secrets")
         base = {"PATH": f"{self.dir}/bin:{os.environ['PATH']}", "HOME": str(self.dir / "home"), "OUT": str(out), "LOG": str(log),
@@ -106,6 +109,15 @@ class InstallTests(unittest.TestCase):
         self.assertIsNone(self.run_it(ok=False, CONFIDENCE="0.7", TLS_MODE="bad"))
         self.assertIn("no such mode", self.log)
         self.assertEqual("0.7", self.run_it(CONFIDENCE="0.7")["CONFIDENCE"])
+
+    def test_only_failed_downloads_are_tried_again(self):
+        self.assertIsNotNone(self.run_it(BROKEN_MIRROR="2"))
+        self.assertEqual(2, self.log.count("A download failed"))
+        self.assertIsNone(self.run_it(ok=False, BROKEN_MIRROR="9"))
+        self.assertIn("downloads failed 4 times", self.log)
+        self.assertIn("mirror.example/a.deb", self.log)
+        self.run_it(ok=False, TLS_MODE="bad")
+        self.assertNotIn("A download failed", self.log)
 
     def test_first_update_of_an_older_install_sends_none(self):
         self.installed()
