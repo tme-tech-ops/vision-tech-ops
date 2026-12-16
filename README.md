@@ -252,6 +252,14 @@ Good to know:
   **Application Release** to `v1.2.1` in the same update. A branch works, but
   it can change between two runs, and the log warns about it.
 
+## Uninstalling
+
+Uninstall removes the VM with everything on it: the application, its cameras
+and its snapshots. Two secrets stay: `vision_key_private` and
+`vision_key_public`, the SSH key pair of the VM. The first deployment creates
+them and all vision deployments share them, so delete them only after the last
+one is gone. Your own secrets stay too.
+
 ---
 
 ## Capabilities
