@@ -133,9 +133,9 @@ dsl_definitions:
 node_templates:
 
   # Refuses settings that can't work (TLS Mode auto without a host name, a
-  # password the installer can't take) in the first seconds of an install. No
-  # relationships, so it runs before the VM is built, and adding it to a running
-  # deployment changes no other node. Updates are checked by install_app.
+  # password the installer can't take) in the first seconds of an install.
+  # cloudinit in vm/definitions.yaml waits for it, and the VM for cloudinit, so no
+  # VM is built with bad settings. Updates are checked by install_app.
   check_settings:
     type: dell.nodes.Root
     interfaces:

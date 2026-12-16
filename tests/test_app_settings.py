@@ -101,6 +101,7 @@ class DriftTests(unittest.TestCase):
         self.assertEqual(1, found["diff_count"])
         for secret in ("hunter2", "p@", "ss/w", "me:"):
             self.assertNotIn(secret, found["diff"])
+        self.assertEqual("rtsp_url: 'rtsp://****@cam/1' -> 'rtsp://****@cam/1'", found["diff"])
         self.assertIsNone(self.drift(a, a))
 
 

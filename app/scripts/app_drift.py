@@ -43,13 +43,18 @@ def canonical(settings):
     return result
 
 
+def shown(value):
+    """A recorded value for the log: without safe_url's hash, which could help to guess a weak password."""
+    return repr(re.sub(r"(//\*\*\*\*@.*) \([0-9a-f]{8}\)$", r"\1", value or ""))
+
+
 def check_drift():
     desired = canonical(inputs.get("settings") or {})
     applied = ctx.instance.runtime_properties.get(KEY)
     if applied is None:
         lines = ["no applied settings recorded (installed before 1.1.0.0): re-running the installer"]
     else:
-        lines = [f"{name}: {applied.get(name)!r} -> {value!r}"
+        lines = [f"{name}: {shown(applied.get(name))} -> {shown(value)}"
                  for name, value in sorted(desired.items()) if applied.get(name) != value]
     if not lines:
         ctx.logger.info("install_app: no drift (the application's settings are unchanged)")

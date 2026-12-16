@@ -221,6 +221,10 @@ node_templates:
         target: ssh_keys
       - type: dell.relationships.depends_on
         target: prepare_config
+      # From app/definitions.yaml: settings the application can't work with stop
+      # the install here, before the VM is built.
+      - type: dell.relationships.depends_on
+        target: check_settings
 
   vm:
     type: dell.nodes.nativeedge.template.NativeEdgeVM
