@@ -2,7 +2,7 @@
 
 The version is also the catalog revision to upload the blueprint as.
 
-## 1.1.0.0 - unreleased
+## 1.1.0.0 - 2026-12-16
 
 Tested with DAP 2.1.1.3 and DDPC 4.4.0.0. Use 1.0.0.1 for DAP 2.0 with DDPC 4.2.
 
