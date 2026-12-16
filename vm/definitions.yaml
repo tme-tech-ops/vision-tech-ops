@@ -1,9 +1,65 @@
-imports:
-  - plugin:edge-plugin?version= >=3.3.17.0,<4.0.0.0
-  - plugin:utilities-plugin?version= >=3.1.4.0,<4.0.0.0
-  - plugin:fabric-plugin?version= >=3.4.2.0,<4.0.0.0
+dsl_definitions:
+
+  # Reads the VM's IP and sets up the service that renews the VM's management
+  # address after a move to another cluster node. Runs at install (start) and
+  # after a deployment update (update). The proxy target is the node the VM
+  # runs on now, looked up by vm_info's create and preupdate (get_proxy.py).
+  get_vm_info: &get_vm_info
+    implementation: fabric.fabric_plugin.tasks.run_script
+    inputs:
+      script_path: vm/scripts/get_vm_info.sh
+      fabric_env:
+        host_string: { get_attribute: [vm, vm_details, name] }
+        user: { get_input: vm_user_name }
+        key:
+          get_secret:
+            concat:
+              - get_attribute: [ssh_keys, secret_key_name]
+              - "_private"
+        port: 22
+      proxy_settings:
+        auto_resolve: false
+        enable_socks5: false
+        target_id: { get_attribute: [SELF, _proxy_target_id] }
+        target_ip: { get_attribute: [vm, vm_details, name] }
+
+  # The node the VM runs on now. On a cluster the VM can move, so this runs
+  # before every connection to it; the stored node is the fallback.
+  get_proxy: &get_proxy
+    implementation: vm/scripts/get_proxy.py
+    executor: central_deployment_agent
+    inputs:
+      service_tag: { get_environment_capability: ece_service_tag }
+      vm_ref: { get_attribute: [vm, vm_details, name] }
+
+  # For the nodes that only do something at install. They never drift, so an
+  # update leaves them alone, also one to a new blueprint revision, and also
+  # with "Run automatic reinstall" (a reinstalled binary_image is deleted first).
+  no_drift: &no_drift
+    implementation: vm/scripts/no_drift.py
+    executor: central_deployment_agent
+
+  update_guard: &update_guard
+    implementation: vm/scripts/update_guard.py
+    executor: central_deployment_agent
+    inputs:
+      storage: { get_input: os_disk_size }
+      additional_disks: { get_input: additional_disks }
 
 node_templates:
+
+  # Makes a refused update (a disk shrink, or a change that would cost a moved
+  # VM its management NIC) fail with the reason, while the VM stays as it is
+  # (see vm/scripts/update_guard.py). No relationships, so adding it to a
+  # running deployment changes no other node.
+  update_guard:
+    type: dell.nodes.Root
+    interfaces:
+      dell.interfaces.lifecycle:
+        create: *update_guard
+        check_drift: *update_guard
+        update: *update_guard
+
   ssh_keys:
     type: dell.nodes.keys.RSAKey
     properties:
@@ -20,6 +76,7 @@ node_templates:
           inputs:
             store_public_key_material: false
             store_private_key_material: false
+        check_drift: *no_drift
         delete: {}
 
   binary_image:
@@ -29,6 +86,8 @@ node_templates:
         artifact:
           path: { get_input: binary_image_url }
           username: { get_input: binary_image_access_user }
+          # Path into the Binary Configuration secret (the edge-plugin reads
+          # the binary_image_access_token field), not a token value.
           access_token:
             get_secret:
               - { get_input: os_image_secret }
@@ -42,25 +101,19 @@ node_templates:
         create:
           implementation:
             edge.nativeedge_plugin.tasks.upload_binary
+        check_drift: *no_drift
         delete:
           implementation:
             edge.nativeedge_plugin.tasks.delete_binary
 
+  # Computes the serial-port and password runtime properties for the VM.
+  # Nothing is created outside DAP, so there is nothing to undo on uninstall
+  # (no delete/stop). Anything a deployment update must change is built in
+  # the VM's own properties instead: this node isn't re-run by an update.
   prepare_config:
     type: dell.nodes.ApplicationModule
     interfaces:
       dell.interfaces.lifecycle:
-        precreate:
-          implementation:
-            vm/scripts/prepare_network_settings.py
-          executor: central_deployment_agent
-          inputs:
-            network_segments:
-              - { get_input: vnic_0_segment_name }
-              - { get_input: vnic_1_segment_name }
-            port_forwards:
-              - { get_input: port_forward_rules }
-              - { get_input: port_forward_rules2 }
         create:
           implementation: vm/scripts/prepare_serial_ports.py
           executor: central_deployment_agent
@@ -71,21 +124,45 @@ node_templates:
           executor: central_deployment_agent
           inputs:
             vm_password: { get_secret: { get_input: vm_password } }
-        stop: {}
-        delete: {}
+        check_drift: *no_drift
 
+  # Renders the cloud-config into runtime properties only. It is consumed
+  # by the VM, and removing the VM reverts it (no delete).
   cloudinit:
     type: dell.nodes.CloudInit.CloudConfig
     properties:
       resource_config:
         hostname: { get_input: vm_hostname }
         runcmd:
+          - /usr/local/sbin/pin-nic-names
           - netplan apply
           - systemctl restart sshd
         write_files:
           - content: { get_attribute: [SELF, netplan_encoded] }
             encoding: b64
             path: /etc/netplan/50-cloud-init.yaml
+          # Pins NIC names to MACs at first boot, so a NIC added by a
+          # deployment update can't rename the management NIC.
+          - content: { get_attribute: [SELF, netplan_pinned_encoded] }
+            encoding: b64
+            path: /etc/netplan-pinned.yaml.tmpl
+            permissions: '0600'
+          - content: { get_attribute: [SELF, pin_script_encoded] }
+            encoding: b64
+            path: /usr/local/sbin/pin-nic-names
+            permissions: '0755'
+          # NICs added after install get DHCP (no default route). The
+          # netplan-generated files sort first, so pinned NICs are unaffected.
+          - content: |
+              [Match]
+              Name=en*
+
+              [Network]
+              DHCP=ipv4
+
+              [DHCPv4]
+              UseRoutes=false
+            path: /etc/systemd/network/99-added-nics.network
           - content: |
               ClientAliveInterval 1800
               ClientAliveCountMax 3
@@ -119,6 +196,7 @@ node_templates:
           executor: central_deployment_agent
           inputs:
             template: vm/templates/netplan_config.yaml
+            pin_script: vm/templates/pin_nic_names.sh
             parameters:
               use_dhcp: { get_input: use_dhcp }
               static_ip: { get_input: static_ip }
@@ -137,7 +215,7 @@ node_templates:
               merge:
                 - { get_attribute: [SELF, resource_config] }
                 - { get_input: cloudinit }
-        delete: {}
+        check_drift: *no_drift
     relationships:
       - type: dell.relationships.depends_on
         target: ssh_keys
@@ -163,7 +241,23 @@ node_templates:
           secure_boot: { get_input: hardware_options.secure_boot }
           firmware_type: { get_input: hardware_options.firmware_type }
         enable_management: { get_input: enable_management }
-        network_settings: { get_attribute: [prepare_config, network_settings] }
+        # NIC 2 is dropped when add_second_nic is false.
+        network_settings:
+          jmespath:
+            - >-
+              [?segment_name && enabled].{name: name,
+              segment_name: segment_name, model_type: model_type,
+              port_fwd_rules: port_fwd_rules || `[]`}
+            - - name: VNIC0
+                enabled: true
+                segment_name: { get_input: vnic_0_segment_name }
+                model_type: VIRTIO
+                port_fwd_rules: { get_input: port_forward_rules }
+              - name: VNIC1
+                enabled: { get_input: add_second_nic }
+                segment_name: { get_input: vnic_1_segment_name }
+                model_type: VIRTIO
+                port_fwd_rules: { get_input: port_forward_rules2 }
         ports:
           usb: { get_input: usb }
           serial_port: { get_attribute: [prepare_config, serial_ports_list] }
@@ -173,7 +267,28 @@ node_templates:
         cloudinit: { get_attribute: [cloudinit, cloud_config] }
         iso_files: { get_input: iso_files }
         boot_order: { get_input: boot_order }
-        additional_disks: { get_input: additional_disks }
+        # A disk without a datastore path goes to the OS disk's datastore.
+        additional_disks:
+          jmespath:
+            - concat: ["([0] && [0][].merge(@, {disk: disk || '", { get_input: disk }, "'})) || `[]`"]
+            - - { get_input: additional_disks }
+    interfaces:
+      dell.interfaces.lifecycle:
+        # Replaces the edge-plugin's check_drift, which always reports drift:
+        # an update that doesn't change the VM no longer sends it a no-op
+        # update (which restarts it, or never completes). It also leaves the
+        # VM alone when update_guard refuses the update.
+        check_drift:
+          implementation: vm/scripts/vm_check_drift.py
+          executor: central_deployment_agent
+        # The edge-plugin's update_config/update_apply apply the
+        # change. This compares the VM record with what was sent, so an
+        # update that completes without applying anything fails visibly.
+        # update_postapply, not postupdate: the update workflow runs
+        # preupdate/update/postupdate before update_config/update_apply.
+        update_postapply:
+          implementation: vm/scripts/vm_postupdate.py
+          executor: central_deployment_agent
     relationships:
        - type: dell.relationships.depends_on
          target: cloudinit
@@ -182,32 +297,25 @@ node_templates:
        - type: dell.relationships.depends_on
          target: prepare_config
 
+  # Looks up the node the VM runs on, reads the VM IP into runtime properties
+  # and keeps the VM reachable after a move. Nothing to undo on uninstall: the
+  # service it sets up goes with the VM.
   vm_info:
     type: dell.nodes.Root
     interfaces:
       dell.interfaces.lifecycle:
-        create:
-          implementation: vm/scripts/get_target_id.py
+        create: *get_proxy
+        start: *get_vm_info
+        # Restarts the VM once, at install, if it can move (see the script).
+        poststart:
+          implementation: vm/scripts/keep_mgmt_nic.py
           executor: central_deployment_agent
-        start:
-          implementation: fabric.fabric_plugin.tasks.run_script
           inputs:
-            script_path: vm/scripts/get_vm_info.sh
-            fabric_env:
-              host_string:
-                get_attribute: [vm, vm_details, name]
-              user:
-                get_input: vm_user_name
-              key:
-                get_secret:
-                  concat:
-                    - get_attribute: [ ssh_keys, secret_key_name ]
-                    - "_private"
-              port: 22
-            proxy_settings:
-              get_attribute: [ SELF, connection_proxy_settings ]
-        stop: {}
-        delete: {}
+            vm_id: { get_attribute: [vm, vm_details, id] }
+            deployment_id: { get_attribute: [vm, deployment_id] }
+            cloud_init_finished: { get_attribute: [SELF, cloud_init_finished] }
+        preupdate: *get_proxy
+        update: *get_vm_info
     relationships:
        - type: dell.relationships.depends_on
          target: vm

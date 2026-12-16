@@ -2,19 +2,21 @@ inputs:
 
 ### User Defined Inputs ###
 
-# Artifact inputs 
+# Artifact inputs
   os_image_secret:
     type: secret_key
     hidden: false
-    allow_update: true
+    # The edge-plugin never sends the image in a VM update, so the OS of a
+    # running VM can't change.
+    allow_update: false
     display_label: OS Image Secret for Virtual Machine creation
     description: |
-      Secret containing url, username, access_token, and 
+      Secret containing url, username, access_token, and
       version of the os image.
       See example secret in the blueprint zip.
     constraints:
     - type: binary_configuration
-      error_message: Must reference a valid binary_configuration secret holding the OS image details.
+      error_message: Select a Binary Configuration secret.
     display:
       group: artifacts
       index: 10
@@ -23,6 +25,7 @@ inputs:
   vm_hostname:
     type: string
     hidden: false
+    allow_update: false
     display_label: VM Hostname
     description: |
       Hostname of the Virtual Machine
@@ -35,7 +38,7 @@ inputs:
         Must be letters (a-z, A-Z), numbers (0-9), or hyphens (-).
         No more than 64 characters.
     - max_length: 64
-      error_message: Hostname must not exceed 64 characters.
+      error_message: Hostname must not exceed 63 characters.
     default: edgehost
     display:
       group: vm
@@ -56,21 +59,23 @@ inputs:
     display:
       group: vm
       index: 20
-  
+
   vm_password:
     type: secret_key
     hidden: false
+    allow_update: false
     display_label: VM Password
     description: |
-      Secret key containing the virtual machine username password in SHA-512.
+      Secret key containing the plain-text virtual machine username password.
+      The value is hashed with bcrypt at deploy time for cloud-init.
       See example secret in the blueprint zip for details.
     constraints:
     - type: password
-      error_message: Must reference a valid password-type DAP secret (SHA-512).
+      error_message: Select a Password secret.
     display:
       group: vm
       index: 30
-  
+
 # Resource inputs
   vcpus:
     type: integer
@@ -81,7 +86,7 @@ inputs:
     default: 4
     constraints:
     - greater_or_equal: 2
-      error_message: At least 2 vCPUs are required.
+      error_message: Must be at least 2 vCPUs.
     display:
       group: vm
       index: 10
@@ -106,9 +111,12 @@ inputs:
   os_disk_size:
     type: string
     hidden: false
+    # Grow only: the compute API refuses to shrink the main disk.
     allow_update: true
     display_label: OS Disk Size
-    description: Storage size with unit [KB,MB,GB,TB,PB,EB,ZB,YB].
+    description: |
+      Storage size with unit [KB,MB,GB,TB,PB,EB,ZB,YB].
+      A deployment update can grow the disk but not shrink it.
     default: 50GB
     required: true
     constraints:
@@ -123,6 +131,7 @@ inputs:
 
   disk_wrapper:
     type: string
+    hidden: false
     display_label: Endpoint Datastore Path
     required: true
     allow_update: false
@@ -134,21 +143,41 @@ inputs:
             - extra.hw_core.storage.dataStoreOrVolumes[?((((type=='SSD'||type=='HDD')&&name.contains(@,'DataStore'))||(shared&&name=='/Shared_DataStore'))&&status=='ONLINE')].mountPath
             - get_inventory:
                 get_environment_capability: ece_service_tag
-        error_message: Must be a datastore path available on the target Endpoint.
+        error_message: Select an online datastore on the target Endpoint.
     display:
       group: vm
       index: 40
+
+  additional_disks:
+    type: list
+    item_type: additional_disk
+    hidden: true
+    allow_update: false
+    display_label: Additional Disks
+    description: |
+      Extra empty disks for the VM. Each needs a name, a size and a unit. Leave
+      the datastore path empty to use the OS disk's datastore, or give another
+      one (on a cluster, /Shared_DataStore or a node's own store such as
+      /DataStore1; a disk on a node's own store keeps the VM on that node).
+      The guest sees them as raw disks (vdb, vdc, ...): partition, format and
+      mount them yourself.
+    required: false
+    default: []
 
 # Passthrough device inputs
   use_passthrough:
     type: boolean
     hidden: false
+    allow_update: true
     display_label: Enable device passthrough
     description: |
       Enabled by default so a USB camera connected to the Endpoint can be
       passed through to the Virtual Machine for the object detector app.
-      Uncheck to disable usb, serial, gpu, video, and pcie passthrough.
+      Turn it off to pass no usb, serial, gpu, video or pcie device through.
     default: true
+    constraints:
+      - valid_values: [true, false]
+        error_message: Must be true or false.
     display:
       group: device_passthrough
       index: 10
@@ -158,7 +187,7 @@ inputs:
     item_type: string
     hidden: false
     only_with: use_passthrough
-    allow_update: false
+    allow_update: true
     display_label: USB Device list
     description: >
       A list of USB logical names (string). USB-1 to USB-10 for Passthrough.
@@ -169,7 +198,7 @@ inputs:
         - extra.hw_core.usbDevice[*].logicalName
         - get_inventory:
             get_environment_capability: ece_service_tag
-      error_message: Must be a USB logical name (USB-1..USB-10) present on the target Endpoint.
+      error_message: Select USB devices available on the target Endpoint.
     default: []
     display:
       group: device_passthrough
@@ -193,7 +222,7 @@ inputs:
             - '[extra.hw_core.serialPorts[*].{"port":logicalName,"mode":`RS-232`}[*].values(@).join(`_`,@)[],extra.hw_core.serialPorts[*].{"port":logicalName,"mode":`RS-422`}[*].values(@).join(`_`,@)[],extra.hw_core.serialPorts[*].{"port":logicalName,"mode":`RS-485`}[*].values(@).join(`_`,@)[]][]'
             - get_inventory:
                 get_environment_capability: ece_service_tag
-        error_message: Must be a serial port available on the target Endpoint.
+        error_message: Select serial ports available on the target Endpoint.
     display:
       group: device_passthrough
       index: 30
@@ -202,6 +231,7 @@ inputs:
     type: list
     item_type: string
     hidden: false
+    allow_update: false
     only_with: use_passthrough
     display_label: GPU Passthrough
     description: >
@@ -214,7 +244,7 @@ inputs:
         - "extra.hw_core.pciDevice[?deviceType=='GPU'].logicalName"
         - get_inventory:
             get_environment_capability: ece_service_tag
-      error_message: Must be a GPU logical name available on the target Endpoint.
+      error_message: Select GPUs available on the target Endpoint.
     default: []
     display:
       group: device_passthrough
@@ -224,6 +254,7 @@ inputs:
     type: list
     item_type: string
     hidden: false
+    allow_update: false
     only_with: use_passthrough
     display_label: Video Passthrough
     description: >
@@ -233,7 +264,7 @@ inputs:
     constraints:
     - valid_values:
         - "onboard controller"
-      error_message: Must be "onboard controller".
+      error_message: Must be onboard controller.
     default: []
     display:
       group: device_passthrough
@@ -265,6 +296,7 @@ inputs:
     item_type: string
     display_label: PCIe Passthrough
     hidden: false
+    allow_update: false
     only_with: use_passthrough
     description: >
       PCIe passthrough. A list of PCIe logical names.
@@ -275,7 +307,7 @@ inputs:
         - extra.hw_core.pciDevice[*].logicalName
         - get_inventory:
             get_environment_capability: ece_service_tag
-      error_message: Must be a PCIe logical name available on the target Endpoint.
+      error_message: Select PCIe devices available on the target Endpoint.
     default: []
     display:
       group: device_passthrough
@@ -285,7 +317,7 @@ inputs:
   vnic_0_segment_name:
     type: string
     hidden: false
-    allow_update: true
+    allow_update: false
     display_label: Virtual Network Segment name for Management Interface
     description: Name of the Virtual Network Segment.
     constraints:
@@ -294,7 +326,7 @@ inputs:
         - extra.hw_core.network.virtualSegment[?type=='NAT'||type=='BRIDGE'].name
         - get_inventory:
             get_environment_capability: ece_service_tag
-      error_message: Must be a virtual network segment available on the target Endpoint.
+      error_message: Select a bridged or NAT virtual network segment on the target Endpoint.
     display:
       group: network
       index: 10
@@ -302,10 +334,14 @@ inputs:
   use_dhcp:
     type: boolean
     hidden: false
+    allow_update: false
     display_label: Use DHCP
     description: |
       If false, then static ip must be configured with optional DNS and Gateway.
     default: true
+    constraints:
+      - valid_values: [true, false]
+        error_message: Must be true or false.
     display:
       group: network
       index: 20
@@ -313,13 +349,18 @@ inputs:
   static_ip:
     type: string
     hidden: false
+    allow_update: false
     exclusive_with: use_dhcp
     display_label: Static IP and CIDR prefix
     description: |
-      Static IP Address and CIDR that will be assigned to the VM 
+      Static IP Address and CIDR that will be assigned to the VM
       Example: 192.168.0.100/24
     constraints:
-    - pattern: '^(?:((25[0-5]|2[0-4]\d|1\d\d|\d{1,2})(\.(25[0-5]|2[0-4]\d|1\d\d|\d{1,2})){3})\/(3[0-2]|[12]?\d)|)$'
+    # Also accepts blank, "null" and "None": a hidden input is stored as null,
+    # and the update form validates that value even while the input is greyed
+    # out, which blocked Next. prepare_netplan_config.py requires a real value
+    # when DHCP is off.
+    - pattern: '^(?:((25[0-5]|2[0-4]\d|1\d\d|\d{1,2})(\.(25[0-5]|2[0-4]\d|1\d\d|\d{1,2})){3})\/(3[0-2]|[12]?\d)|null|None|)$'
       error_message: |
         Invalid format for IP Address in CIDR format.
         Example: 172.16.0.1/16
@@ -331,11 +372,15 @@ inputs:
   use_gateway:
     type: boolean
     hidden: false
+    allow_update: false
     exclusive_with: use_dhcp
     display_label: Use Gateway
     description: |
       If false, Gateway will not be configured
     default: false
+    constraints:
+      - valid_values: [true, false]
+        error_message: Must be true or false.
     display:
       group: network
       index: 40
@@ -343,12 +388,14 @@ inputs:
   gateway:
     type: string
     hidden: false
+    allow_update: false
     only_with: use_gateway
     display_label: Gateway IP
     description: IP address of the default gateway.
     required: false
     constraints:
-    - pattern: ^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$|^$
+    # Also accepts blank, "null" and "None" (see static_ip).
+    - pattern: '^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$|^(null|None)?$'
       error_message: |
         Invalid format for IP Address.
         Example: 172.16.0.1
@@ -359,11 +406,15 @@ inputs:
   use_dns:
     type: boolean
     hidden: false
+    allow_update: false
     exclusive_with: use_dhcp
     display_label: Use DNS
     description: |
       If false, DNS will not be configured
     default: false
+    constraints:
+      - valid_values: [true, false]
+        error_message: Must be true or false.
     display:
       group: network
       index: 60
@@ -372,6 +423,7 @@ inputs:
     type: list
     item_type: string
     hidden: false
+    allow_update: false
     only_with: use_dns
     display_label: DNS Servers
     description: List of DNS servers to use.
@@ -380,10 +432,11 @@ inputs:
     display:
       group: network
       index: 70
- 
+
   port_forward_rules:
     type: list
     hidden: true
+    allow_update: false
     item_type: port_forward_rules
     description: |
       Leave vm_ip blank and fill in host_ip, vm_port, protocol, host_port, and service_type
@@ -395,19 +448,23 @@ inputs:
   add_second_nic:
     type: boolean
     hidden: false
-    display_label: Add Second NIC 
+    allow_update: false
+    display_label: Add Second NIC
     description: |
       If false, then static ip, dns, and gateway must be configured.
-    default: false 
+    default: false
+    constraints:
+      - valid_values: [true, false]
+        error_message: Must be true or false.
     display:
-      group: network 
+      group: network
       index: 100
 
   vnic_1_segment_name:
     type: string
     hidden: false
     only_with: add_second_nic
-    allow_update: true
+    allow_update: false
     display_label: Second Virtual Network Segment name
     description: Name of the Virtual Network Segment.
     required: false
@@ -417,7 +474,7 @@ inputs:
         - extra.hw_core.network.virtualSegment[?type=='NAT'||type=='BRIDGE'].name
         - get_inventory:
             get_environment_capability: ece_service_tag
-      error_message: Must be a virtual network segment available on the target Endpoint.
+      error_message: Select a bridged or NAT virtual network segment on the target Endpoint.
     display:
       group: network
       index: 110
@@ -425,61 +482,84 @@ inputs:
   use_dhcp2:
     type: boolean
     hidden: false
-    only_with: add_second_nic 
+    allow_update: false
+    only_with: add_second_nic
     display_label: Use DHCP on second NIC
     description: |
       If false, then static ip, dns, and gateway must be configured.
     default: true
+    constraints:
+      - valid_values: [true, false]
+        error_message: Must be true or false.
     display:
-      group: network 
+      group: network
       index: 120
 
   static_ip2:
     type: string
     hidden: false
-    exclusive_with: use_dhcp2 
+    allow_update: false
+    # use_dhcp2 is stored as null when there is no second NIC, and
+    # exclusive_with treats null as false. only_with keeps this input hidden
+    # (and unvalidated) in the update form in that case.
+    only_with: add_second_nic
+    exclusive_with: use_dhcp2
     display_label: Static IP and CIDR prefix for second NIC
     description: |
-      Static IP Address and CIDR that will be assigned to the VM 
+      Static IP Address and CIDR that will be assigned to the VM
       Example: 192.168.0.100/24
     constraints:
-    - pattern: '^(?:((25[0-5]|2[0-4]\d|1\d\d|\d{1,2})(\.(25[0-5]|2[0-4]\d|1\d\d|\d{1,2})){3})\/(3[0-2]|[12]?\d)|)$'
+    # Also accepts blank, "null" and "None": a hidden input is stored as null,
+    # and the update form validates that value even while the input is greyed
+    # out, which blocked Next. prepare_netplan_config.py requires a real value
+    # when DHCP is off.
+    - pattern: '^(?:((25[0-5]|2[0-4]\d|1\d\d|\d{1,2})(\.(25[0-5]|2[0-4]\d|1\d\d|\d{1,2})){3})\/(3[0-2]|[12]?\d)|null|None|)$'
       error_message: |
         Invalid format for IP Address in CIDR format.
         Example: 172.16.0.1/16
     required: false
     display:
-      group: network 
+      group: network
       index: 130
 
   use_dns2:
     type: boolean
     hidden: false
-    exclusive_with: use_dhcp2 
+    allow_update: false
+    # use_dhcp2 is stored as null when there is no second NIC, and
+    # exclusive_with treats null as false. only_with keeps this input hidden
+    # (and unvalidated) in the update form in that case.
+    only_with: add_second_nic
+    exclusive_with: use_dhcp2
     display_label: Use DNS on second NIC
     description: |
       If false, then static ip, dns, and gateway must be configured.
     default: false
+    constraints:
+      - valid_values: [true, false]
+        error_message: Must be true or false.
     display:
-      group: network 
+      group: network
       index: 140
 
   dns2:
     type: list
     item_type: string
     hidden: false
+    allow_update: false
     only_with: use_dns2
     display_label: DNS Servers for second NIC
     description: List of DNS servers to use.
     required: false
     default: []
     display:
-      group: network 
+      group: network
       index: 150
 
   port_forward_rules2:
     type: list
     hidden: true
+    allow_update: false
     item_type: port_forward_rules
     description: |
       Leave vm_ip blank and fill in host_ip, vm_port, protocol, host_port, and service_type
@@ -535,7 +615,8 @@ inputs:
         - "SUSE-SLED12"
         - "LINUX-OTHERS"
         - "OTHERS"
-        error_message: Must be a supported NativeEdge OS type identifier.
+        error_message: Select a supported OS type.
+
 
   hardware_options.vTPM:
     type: boolean
@@ -547,6 +628,9 @@ inputs:
       Enable vTPM.
       Required for For Windows 11 OS, optional for other OS.
     default: false
+    constraints:
+      - valid_values: [true, false]
+        error_message: Must be true or false.
 
   hardware_options.secure_boot:
     type: boolean
@@ -558,6 +642,9 @@ inputs:
       Enable secure boot.
       Required for For Windows 11 OS, optional for other OS.
     default: false
+    constraints:
+      - valid_values: [true, false]
+        error_message: Must be true or false.
 
   hardware_options.firmware_type:
     type: string
@@ -575,7 +662,8 @@ inputs:
   disk_controller:
     type: string
     display_label: Disk controller
-    allow_update: true
+    # Changing the boot-disk controller of a running VM is not supported.
+    allow_update: false
     description: >
       Deployment disk controller.
     default: VIRTIO
@@ -585,7 +673,7 @@ inputs:
           - 'VIRTIO'
           - 'SATA'
           - 'SCSI'
-        error_message: Must be VIRTIO, SATA, or SCSI.
+        error_message: Must be VIRTIO, SATA or SCSI.
 
   disk:
     type: string
@@ -606,6 +694,9 @@ inputs:
       Enable management which will create a tap interface for
       the infrastructure segment.
     default: true
+    constraints:
+      - valid_values: [true, false]
+        error_message: Must be true or false.
 
   cloudinit:
     type: string
@@ -645,18 +736,6 @@ inputs:
     required: false
     default: { get_input: serial_port_wrapper }
 
-  additional_disks:
-    type: list
-    item_type: string
-    hidden: true
-    allow_update: false
-    display_label: Additional Disks
-    description: >
-      List additional disks (references to catalog) to be downloaded
-      before Virtual Machine provisioning
-    required: false
-    default: []
-
   boot_order:
     type: list
     item_type: string
@@ -668,6 +747,9 @@ inputs:
       Boot order of the Virtual Machine.
       If empty no changes will be made.
     default: []
+    constraints:
+      - valid_values: [hd, cdrom, network]
+        error_message: Each entry must be hd, cdrom or network.
 
 # Hidden Network
   # network_settings: # THIS INPUT IS NOT NEEDED, handled by network_config node template
@@ -689,9 +771,9 @@ inputs:
   #   display_label: Endpoint Host IP
   #   description: IP Address of the default host network for port forwarding
   #   constraints:
-  #   - valid_values: 
+  #   - valid_values:
   #       jmespath:
-  #       - extra.hw_core.network.hostNetwork[?isDefault==`true`].ipAddress 
+  #       - extra.hw_core.network.hostNetwork[?isDefault==`true`].ipAddress
   #       - get_inventory:
   #           get_environment_capability: ece_service_tag
   #   required: false
@@ -713,6 +795,7 @@ inputs:
   binary_image_access_user:
     type: string
     hidden: true
+    allow_update: false
     display_label: Virtual Machine Image Repository User Name
     description: |
       User name of the Repository of the Image Binary that will be
@@ -722,9 +805,11 @@ inputs:
       - get_input: os_image_secret
       - binary_image_access_user
 
+
   binary_image_version:
     type: string
     hidden: true
+    allow_update: false
     display_label: Virtual Machine Image Version
     description: |
       Virtual Machine Image Version that will be used to create
@@ -737,6 +822,30 @@ inputs:
 # Data types
 
 data_types:
+  # The edge-plugin's additional disk format.
+  additional_disk:
+    properties:
+      name:
+        type: string
+        required: true
+        description: Disk name, unique within the VM (for example data1)
+      storage:
+        type: integer
+        required: true
+        description: Disk size, in storage_unit
+      storage_unit:
+        type: string
+        default: GB
+        required: true
+        description: Size unit ("MB", "GB", "TB")
+      disk:
+        type: string
+        default: ''
+        required: false
+        description: >
+          Datastore path on the Endpoint. Leave it empty to use the same
+          datastore as the VM's OS disk (Endpoint Datastore Path).
+
   port_forward_rules:
     properties:
       host_ip:

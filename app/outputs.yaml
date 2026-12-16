@@ -2,23 +2,27 @@ capabilities:
 
   web_url:
     description: URL of the object detector web UI (via the VM primary IP).
-    value: { get_attribute: [env_postcheck, capabilities, web_url] }
+    value: { get_attribute: [install_app, web_url] }
 
   web_fqdn_url:
     description: >
       URL of the web UI by its Host Name (FQDN), or N/A when none is set. With
       TLS Mode auto, this is the URL to use.
-    value: { get_attribute: [env_postcheck, capabilities, web_fqdn_url] }
+    value: { get_attribute: [install_app, web_fqdn_url] }
 
   web_http_code:
-    description: HTTP status code returned by the web UI health probe.
-    value: { get_attribute: [env_postcheck, capabilities, web_http_code] }
+    description: HTTP status code of the web UI's health page (200 when it is healthy).
+    value: { get_attribute: [install_app, web_http_code] }
 
   services_running:
     description: >
       "true" if all three application services (od-cameras, od-web, od-caddy)
       are active.
-    value: { get_attribute: [env_postcheck, capabilities, services_running] }
+    value: { get_attribute: [install_app, services_running] }
+
+  app_version:
+    description: Version and commit of the installed application.
+    value: { get_attribute: [install_app, app_version] }
 
   admin_user:
     description: Web admin username for the object detector UI.

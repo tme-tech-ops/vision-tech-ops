@@ -11,8 +11,8 @@ inputs:
       onto the Virtual Machine.
     default: https://github.com/Chubtoad5/object_detector_web.git
     constraints:
-      - pattern: '^(https?|git)://.+\.git$|^git@.+:.+\.git$'
-        error_message: Must be a valid git clone URL ending in .git
+      - pattern: '^(https?|git)://[^\s'']+\.git$|^git@[^\s'']+:[^\s'']+\.git$'
+        error_message: Must be a valid git clone URL ending in .git, without spaces or single quotes.
     display:
       group: application
       index: 10
@@ -21,12 +21,17 @@ inputs:
     type: string
     hidden: false
     allow_update: true
-    display_label: Application Repository Branch
-    description: Branch (or tag) of the application repository to deploy.
-    default: main
+    display_label: Application Release (Tag or Branch)
+    description: |
+      Release tag of the application to install. The default is the release this
+      blueprint was tested with, and it is checked against its exact commit. A
+      branch such as main installs what is on it that day. A deployment update
+      with another tag or branch updates the application on the running VM.
+    # Keep in step with PINNED_REF and PINNED_COMMIT in app/scripts/install_app.sh.
+    default: v1.2.1
     constraints:
-      - min_length: 1
-        error_message: Branch name cannot be empty.
+      - pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]*$'
+        error_message: Enter a tag or branch name (letters, digits and . _ / -).
     display:
       group: application
       index: 20
@@ -40,7 +45,7 @@ inputs:
     description: |
       Name of the DAP secret holding the Azure AI Vision (Computer Vision)
       API key. The secret value is resolved at runtime and never stored in
-      the blueprint.
+      the blueprint. It can't contain a single quote.
     constraints:
       - type: password
         error_message: Must reference a valid password-type DAP secret.
@@ -56,10 +61,9 @@ inputs:
     description: |
       Azure AI Vision resource endpoint, e.g.
       https://<resource>.cognitiveservices.azure.com/
-    default: ""
     constraints:
-      - pattern: '^$|^https://.+'
-        error_message: Must be empty or an https:// URL.
+      - pattern: '^https://[^\s'']+$'
+        error_message: Enter the https:// URL of your Azure AI Vision resource.
     display:
       group: azure
       index: 20
@@ -117,11 +121,13 @@ inputs:
     hidden: false
     allow_update: true
     display_label: Web Admin Username
-    description: Username for the application's basic-auth login.
+    description: |
+      Username for the application's basic-auth login. Letters, digits and
+      . _ @ + - only.
     default: admin
     constraints:
-      - min_length: 1
-        error_message: Admin username cannot be empty.
+      - pattern: '^[A-Za-z0-9._@+-]+$'
+        error_message: Use letters, digits and . _ @ + - only.
     display:
       group: web
       index: 10
@@ -133,7 +139,8 @@ inputs:
     display_label: Web Admin Password Secret
     description: |
       Name of the DAP secret holding the web admin password. Resolved at
-      runtime; never stored in the blueprint.
+      runtime; never stored in the blueprint. At most 128 printable characters,
+      without a single quote.
     constraints:
       - type: password
         error_message: Must reference a valid password-type DAP secret.
@@ -216,14 +223,33 @@ inputs:
       Optional RTSP stream URL. Use this as a fallback when a USB camera
       passed through to the VM enumerates but does not deliver frames
       (a known hypervisor limitation for isochronous USB video). Example:
-      rtsp://user:pass@192.168.1.50:554/stream
+      rtsp://192.168.1.50:554/stream
+      If the camera needs a login, put it in RTSP Camera Login: a login inside
+      this URL can be read by everyone who can open the deployment.
     default: ""
     constraints:
-      - pattern: '^$|^rtsp://.+'
-        error_message: Must be empty or an rtsp:// URL.
+      - pattern: '^$|^rtsp://[^\s'']+$'
+        error_message: Must be empty or an rtsp:// URL without spaces or single quotes.
     display:
       group: camera
       index: 10
+
+  rtsp_credentials:
+    type: secret_key
+    hidden: false
+    required: false
+    allow_update: true
+    display_label: RTSP Camera Login (optional)
+    description: |
+      Name of the DAP secret holding the user name and password of the RTSP
+      camera. Leave it empty if the camera needs no login. Neither can contain a
+      single quote.
+    constraints:
+      - type: basic_auth_credentials
+        error_message: Select a secret of type basic_auth_credentials.
+    display:
+      group: camera
+      index: 20
 
 # --- Detection features ---
   feature_objects:

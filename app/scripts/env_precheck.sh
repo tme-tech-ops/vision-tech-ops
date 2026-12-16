@@ -1,34 +1,21 @@
 #!/bin/sh
-# Clone the object_detector_web application repo onto the target VM.
-# Executed by the Fabric plugin, which runs scripts via `sh` (the shebang
-# is ignored) -- keep this POSIX sh compatible.
-set -eu
-trap 'echo "ERROR: env_precheck failed at line $LINENO (exit $?)" >&2' EXIT
+# create for env_precheck: installs git on the VM and checks that the VM can
+# reach the application's repository, before the installer runs.
+# The fabric plugin runs scripts with `sh`: keep this POSIX.
+set -u
+rm -f "$(dirname "$0")/env-$(basename "$0")"
 
-REPO_URL="${REPO_URL:-https://github.com/Chubtoad5/object_detector_web.git}"
-REPO_BRANCH="${REPO_BRANCH:-main}"
-DEST="$HOME/object_detector_web"
+log() { ctx logger info "$1"; }
+fail() { ctx logger error "$1"; exit 1; }
 
-# Ubuntu cloud images do not ship git; install it if missing.
+# Ubuntu cloud images do not ship git.
 if ! command -v git >/dev/null 2>&1; then
-    ctx logger info "git not found - installing..."
-    sudo apt-get update -qq
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git
+    log "Installing git."
+    { sudo apt-get -o DPkg::Lock::Timeout=300 update -qq \
+        && sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq git; } >/dev/null \
+        || fail "Could not install git. Does the VM reach the internet (DNS, gateway, proxy)?"
 fi
 
-if [ -d "$DEST/.git" ]; then
-    ctx logger info "Repo already present at ${DEST}; updating to ${REPO_BRANCH}..."
-    cd "$DEST"
-    git fetch --depth 1 origin "$REPO_BRANCH"
-    git checkout "$REPO_BRANCH"
-    git reset --hard "origin/${REPO_BRANCH}"
-else
-    ctx logger info "Cloning ${REPO_URL} (branch ${REPO_BRANCH}) into ${DEST}..."
-    rm -rf "$DEST"
-    git clone --depth 1 -b "$REPO_BRANCH" "$REPO_URL" "$DEST"
-fi
-
-chmod +x "$DEST/deploy.sh"
-ctx logger info "object_detector_web repository ready at ${DEST}."
-
-trap - EXIT
+GIT_TERMINAL_PROMPT=0 git ls-remote "$REPO_URL" HEAD >/dev/null \
+    || fail "The VM can't read ${REPO_URL}. Check the repository URL and the VM's network."
+log "The VM can read ${REPO_URL}."
